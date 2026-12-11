@@ -69,6 +69,8 @@ const HEAD_RADIUS = 0.18;    // metres, slightly generous
 const RUN_SPEED = 5.4;       // metres per second, Valorant running with a rifle
 const MAX_SPREAD = 1.2;      // widest hi/lo interval ratio still worth reporting as a result
 const ROUNDS = 5;
+// With noisy data the search can wander round after round, so it stays within this factor of the own sens.
+const MAX_DRIFT = 1.4;
 const RAD = Math.PI / 180;
 
 const $ = id => document.getElementById(id);
@@ -268,7 +270,7 @@ function record(score) {
   if (++state.block < state.queue.length) return startBlock();
   if (state.control === 'start') return startRound();
   if (state.control === 'end') return finish();
-  state.center = fitPeak(state.samples);
+  state.center = Math.min(state.own * MAX_DRIFT, Math.max(state.own / MAX_DRIFT, fitPeak(state.samples)));
   if (++state.round < state.rounds) return startRound();
   startControl('end');
 }
@@ -279,7 +281,9 @@ function finish() {
   const best = state.center;
   const [lo, hi] = interval(state.samples);
   const dpi = state.dpi;
-  const reliable = hi / lo <= MAX_SPREAD;
+  // A result stuck on the search limit is the drift itself, not a peak.
+  const atLimit = Math.abs(Math.log(best / state.own)) > Math.log(MAX_DRIFT) - 1e-9;
+  const reliable = hi / lo <= MAX_SPREAD && !atLimit;
   const name = state.mode === 'tracking' ? 'Tracking' : 'Flick';
   $('title').textContent = `${name}: ${reliable ? 'sensin' : 'güvenilir sonuç çıkmadı'}`;
   $('best').textContent = reliable ? best.toFixed(6) : '';
@@ -287,8 +291,8 @@ function finish() {
     ? `Valorant'a yaz: <b>${best.toFixed(3)}</b><br>` +
       `${(360 / (YAW * best * dpi) * 2.54).toFixed(2)} cm/360 · eDPI ${(best * dpi).toFixed(1)}<br>` +
       `<span class="muted">%80 güven aralığı: ${lo.toFixed(3)} – ${hi.toFixed(3)}</span>`
-    : `Sensin ${lo.toFixed(3)} – ${hi.toFixed(3)} arasında herhangi bir yer olabilir. ` +
-      `Bu sayıyı oyuna yazma, bir tur daha oyna.`;
+    : `Sensler arasında net bir fark bulunamadı. Kendi sensinde (<b>${state.own}</b>) kal. ` +
+      `İstersen bir tur daha oyna.`;
   const mean = list => list.reduce((sum, v) => sum + v, 0) / list.length;
   const change = Math.round((mean(state.controlScores.end) / mean(state.controlScores.start) - 1) * 100);
   $('control').textContent =

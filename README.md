@@ -21,7 +21,7 @@ Sens hesaplamaz, girdiğin sensle 60 saniyelik pratiktir. Düşmanlar sağa sola
 - Her blokta ilk 15 atış alışma sayılır ve puana katılmaz.
 - Testin başında ve sonunda kendi sensinle birer kontrol bloğu oynanır; aradaki fark ısınma ya da yorgunluğu gösterir.
 - Her atış Fitts yasasına göre puanlanır (hedefin zorluğu / vurma süresi), ıskalar puanı ciddi düşürür.
-- Puanlara `ln(sens)` üzerinden bir parabol oturtulur; tepe noktası senin sensindir. Her turda arama aralığı daralır.
+- Puanlara `ln(sens)` üzerinden bir parabol oturtulur; tepe noktası senin sensindir. Her turda arama aralığı daralır ve girdiğin sensin 1.4 katından fazla uzaklaşmaz.
 - Güven aralığı, atışlar değil bloklar yeniden örneklenerek (bootstrap) hesaplanır. Aralık çok genişse sayı yerine "güvenilir sonuç çıkmadı" yazar.
 
 Mouse hareketi ham okunur (Windows ivmesi devre dışı), dönüş Valorant ile aynıdır: `sens × 0.07°` / count, yatay FOV 103°.

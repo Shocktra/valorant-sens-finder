@@ -270,7 +270,7 @@ function shoot() {
 function record(score) {
   if (state.index >= MODES[state.mode].warmup) {
     if (state.control) state.controlScores[state.control].push(score);
-    else state.samples.push({ round: state.round, sens: state.sens, score });
+    else state.samples.push({ round: state.round, sens: state.sens, score, misses: state.misses });
   }
   if (++state.index < state.targets.length) return spawn();
   if (++state.block < state.queue.length) return startBlock();
@@ -283,8 +283,11 @@ function record(score) {
 
 const mean = list => list.reduce((sum, v) => sum + v, 0) / list.length;
 
-// Tracking scores are the share of time on target, so they read directly as accuracy.
-function trackingCharts() {
+// Tracking scores are the share of time on target (read as accuracy); flick scores are Fitts throughput.
+function resultCharts() {
+  const tracking = state.mode === 'tracking';
+  const fmt = tracking ? v => `%${Math.round(v * 100)}` : v => v.toFixed(1);
+  const cap = tracking ? 1 : Infinity;
   const W = 440, H = 150, TOP = 18, BOTTOM = 24;
   const text = (x, y, label, anchor = 'middle', fill = '#ece8e1') =>
     `<text x="${x}" y="${y}" fill="${fill}" font-size="11" text-anchor="${anchor}">${label}</text>`;
@@ -296,13 +299,13 @@ function trackingCharts() {
   }
   stages.push({ label: 'Bitiş', value: mean(state.controlScores.end), control: true });
 
-  const top = Math.min(1, Math.max(...stages.map(s => s.value)) * 1.2);
+  const top = Math.min(cap, Math.max(...stages.map(s => s.value)) * 1.2);
   const slot = W / stages.length;
   const bars = stages.map((s, i) => {
     const h = s.value / top * plotH;
     const x = i * slot + slot * 0.15;
     return `<rect x="${x}" y="${TOP + plotH - h}" width="${slot * 0.7}" height="${h}" fill="${s.control ? '#8b978f' : '#ff4655'}"/>` +
-      text(x + slot * 0.35, TOP + plotH - h - 4, `%${Math.round(s.value * 100)}`) +
+      text(x + slot * 0.35, TOP + plotH - h - 4, fmt(s.value)) +
       text(x + slot * 0.35, H - 8, s.label);
   }).join('');
 
@@ -319,25 +322,32 @@ function trackingCharts() {
   const xOf = sens => left + (Math.log(sens) - lo) / span * (right - left);
   // Zoomed to the data: the differences between sens values are small next to 0-100%.
   const values = points.map(p => p.value);
-  const pTop = Math.min(1, Math.max(...values) + 0.05), pBottom = Math.max(0, Math.min(...values) - 0.05);
+  const margin = tracking ? 0.05 : 0.2;
+  const pTop = Math.min(cap, Math.max(...values) + margin), pBottom = Math.max(0, Math.min(...values) - margin);
   const yOf = v => TOP + plotH - (v - pBottom) / ((pTop - pBottom) || 1) * plotH;
   const dots = points.map(p =>
     `<circle cx="${xOf(p.sens)}" cy="${yOf(p.value)}" r="4" fill="#ff4655" fill-opacity="${0.25 + 0.75 * p.round / Math.max(1, state.rounds - 1)}">` +
-    `<title>Tur ${p.round + 1} · sens ${p.sens.toFixed(3)} · doğruluk %${Math.round(p.value * 100)}</title></circle>`).join('');
+    `<title>Tur ${p.round + 1} · sens ${p.sens.toFixed(3)} · ${tracking ? 'doğruluk' : 'puan'} ${fmt(p.value)}</title></circle>`).join('');
   const ticks = Array.from({ length: 5 }, (_, i) => Math.exp(lo + span * i / 4))
     .map((sens, i) => text(xOf(sens), H - 8, sens.toFixed(2), i === 0 ? 'start' : i === 4 ? 'end' : 'middle')).join('');
   const own = xOf(state.own);
   const scatter =
     `<line x1="${own}" x2="${own}" y1="${TOP}" y2="${TOP + plotH}" stroke="#8b978f" stroke-dasharray="4 3"/>` +
     text(own, TOP - 5, 'senin sensin') +
-    text(left - 4, TOP + 4, `%${Math.round(pTop * 100)}`, 'end', '#8b978f') +
-    text(left - 4, TOP + plotH, `%${Math.round(pBottom * 100)}`, 'end', '#8b978f') +
+    text(left - 4, TOP + 4, fmt(pTop), 'end', '#8b978f') +
+    text(left - 4, TOP + plotH, fmt(pBottom), 'end', '#8b978f') +
     dots +
     ticks;
 
-  return '<p class="muted">Aşama başına doğruluk (hedefin üstünde kalma süresi). Gri: kendi sensinle kontrol.</p>' +
+  const hits = state.samples.length;
+  const misses = state.samples.reduce((sum, s) => sum + (s.misses || 0), 0);
+  const accuracy = tracking ? '' : `<p class="muted">İsabet oranı: %${Math.round(hits / (hits + misses) * 100)} (${hits + misses} atıştan ${hits} vuruş)</p>`;
+  return accuracy +
+    (tracking
+      ? '<p class="muted">Aşama başına doğruluk (hedefin üstünde kalma süresi). Gri: kendi sensinle kontrol.</p>'
+      : '<p class="muted">Aşama başına puan (hız ve isabet birlikte, bit/sn). Gri: kendi sensinle kontrol.</p>') +
     `<svg viewBox="0 0 ${W} ${H}" width="${W}">${bars}</svg>` +
-    '<p class="muted">Denenen sensler ve doğrulukları. Koyu noktalar son turlar; noktanın üstüne gelince sensi görürsün.</p>' +
+    '<p class="muted">Denenen sensler ve puanları. Koyu noktalar son turlar; noktanın üstüne gelince sensi görürsün.</p>' +
     `<svg viewBox="0 0 ${W} ${H}" width="${W}">${scatter}</svg>`;
 }
 
@@ -363,7 +373,7 @@ function finish() {
   $('control').textContent =
     `Kontrol (kendi sensin ${state.own}): sondaki performansın başa göre %${Math.abs(change)} ${change < 0 ? 'düşük' : 'yüksek'}.` +
     (Math.abs(change) > 15 ? ' Fark büyük (ısınma ya da yorgunluk), sonuca temkinli yaklaş.' : '');
-  $('charts').innerHTML = state.mode === 'tracking' ? trackingCharts() : '';
+  $('charts').innerHTML = resultCharts();
   $('more').textContent = '1 tur daha (daha hassas)';
   show('result');
 }

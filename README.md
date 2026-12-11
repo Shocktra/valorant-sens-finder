@@ -5,8 +5,10 @@ Tarayıcıda çalışan, en iyi Valorant hassasiyetini bulan bir aim trainer. Ku
 ## Kullanım
 
 1. `index.html` dosyasını Chrome veya Edge ile aç.
-2. Şu anki sensini ve DPI değerini gir, **Başla**'ya bas.
-3. Tarayıcıyı tam ekran yap (F11) ve hedefleri olabildiğince hızlı vur (5 tur, yaklaşık 14 dakika).
+2. Şu anki sensini ve DPI değerini gir, **Flick testi** veya **Tracking testi**'ne bas.
+3. Tarayıcıyı tam ekran yap (F11).
+   - Flick: hedefleri olabildiğince hızlı vur (yaklaşık 14 dakika).
+   - Tracking: tıklamadan nişangâhı hareketli hedefin üstünde tut (yaklaşık 12 dakika). Puan, hedefin üstünde geçirdiğin sürenin oranıdır.
 
 ## Nasıl hesaplıyor?
 

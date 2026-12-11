@@ -24,10 +24,13 @@
 <div id="panel">
   <div class="box" id="start">
     <h1>Sens Finder</h1>
-    <p>Hedefleri olabildiğince hızlı vur. Her blokta gizli bir sens denenir; 5 tur sonunda en iyi performans verdiğin değer hesaplanır. Başta ve sonda birer blok kendi sensinle oynarsın. Yaklaşık 14 dakika. Iskalamak puanını ciddi düşürür.</p>
+    <p>Her blokta gizli bir sens denenir; 5 tur sonunda en iyi performans verdiğin değer hesaplanır. Başta ve sonda birer blok kendi sensinle oynarsın.</p>
+    <p><b>Flick:</b> hedefleri olabildiğince hızlı vur, ıskalamak puanını ciddi düşürür. Yaklaşık 14 dakika.<br>
+    <b>Tracking:</b> tıklama yok, nişangâhı hareket eden hedefin üstünde tut. Yaklaşık 12 dakika.</p>
     <label>Şu anki Valorant sensin <input id="sens" type="number" step="any" min="0.01" value="0.4"></label>
     <label>Mouse DPI <input id="dpi" type="number" step="50" min="100" value="800"></label>
-    <button id="begin">Başla</button>
+    <button id="begin">Flick testi</button>
+    <button id="beginTracking">Tracking testi</button>
     <p class="muted">Chrome veya Edge kullan. Esc ile duraklatırsın. Sarı hedefler ısınmadır, puana sayılmaz.</p>
   </div>
 
@@ -55,7 +58,10 @@ const HFOV = 103;            // Valorant horizontal FOV on 16:9
 // Mixed sizes keep the result from being tuned to one particular target.
 const WIDTHS = [1, 1.6, 2.5, 4];
 const MIN_DISTANCE = 7, MAX_DISTANCE = 25;
-const WARMUP = 15, SCORED = 16;
+// Per block: unscored warm-up items, then scored ones. An item is a flick target or a tracking segment.
+const MODES = { flick: { warmup: 15, scored: 16 }, tracking: { warmup: 3, scored: 10 } };
+const TRACK_WIDTHS = [2, 3, 4];
+const SEGMENT = 2;           // seconds of tracking between direction changes
 const MAX_SPREAD = 1.2;      // widest hi/lo interval ratio still worth reporting as a result
 const ROUNDS = 5;
 const RAD = Math.PI / 180;
@@ -70,6 +76,8 @@ function show(id) {
   $('panel').hidden = !id;
   for (const name of ['start', 'paused', 'result']) $(name).hidden = name !== id;
 }
+
+const clamp = (v, limit) => Math.max(-limit, Math.min(limit, v));
 
 function shuffle(list) {
   for (let i = list.length - 1; i > 0; i--) {
@@ -94,6 +102,16 @@ async function lock() {
 }
 
 function makeTargets(count) {
+  if (state.mode === 'tracking') {
+    return shuffle(Array.from({ length: count }, (_, i) => {
+      const speed = 10 + Math.random() * 20;
+      return {
+        vx: Math.random() < 0.5 ? -speed : speed,
+        vy: (Math.random() - 0.5) * speed * 0.5,
+        radius: TRACK_WIDTHS[i % TRACK_WIDTHS.length] / 2,
+      };
+    }));
+  }
   return shuffle(Array.from({ length: count }, (_, i) => ({
     distance: MIN_DISTANCE + Math.random() * (MAX_DISTANCE - MIN_DISTANCE),
     radius: WIDTHS[i % WIDTHS.length] / 2,
@@ -113,20 +131,29 @@ function startRound() {
   state.control = null;
   state.queue = shuffle(candidates(state.center, state.round));
   // Same targets for every sens in the round, so blocks are comparable.
-  state.flicks = makeTargets(SCORED);
+  state.roundTargets = makeTargets(MODES[state.mode].scored);
   state.block = 0;
   startBlock();
 }
 
 function startBlock() {
   state.sens = state.queue[state.block];
-  const scored = state.control ? state.controlTargets : state.flicks;
-  state.targets = makeTargets(WARMUP).concat(shuffle([...scored]));
+  const scored = state.control ? state.controlTargets : state.roundTargets;
+  state.targets = makeTargets(MODES[state.mode].warmup).concat(shuffle([...scored]));
   state.index = 0;
   spawn();
 }
 
 function spawn() {
+  if (state.mode === 'tracking') {
+    // The target only jumps to the crosshair at the start of a block; later segments just turn it.
+    if (state.index === 0) {
+      state.target = { yaw: clamp(state.yaw, 40), pitch: clamp(state.pitch, 12) };
+    }
+    Object.assign(state.target, state.targets[state.index]);
+    state.elapsed = state.onTarget = 0;
+    return;
+  }
   const { distance, radius } = state.targets[state.index];
   const angle = (Math.random() - 0.5) * 70 * RAD + (Math.random() < 0.5 ? 0 : Math.PI);
   let dx = distance * Math.cos(angle), dy = distance * Math.sin(angle);
@@ -150,16 +177,30 @@ function angleTo(target) {
   return Math.acos(Math.min(1, toCamera(target.yaw, target.pitch)[2])) / RAD;
 }
 
+function track(dt) {
+  const t = state.target;
+  t.yaw += t.vx * dt;
+  t.pitch += t.vy * dt;
+  if (Math.abs(t.yaw) > 45) { t.yaw = clamp(t.yaw, 45); t.vx = -t.vx; }
+  if (Math.abs(t.pitch) > 15) { t.pitch = clamp(t.pitch, 15); t.vy = -t.vy; }
+  if (angleTo(t) <= t.radius) state.onTarget += dt;
+  state.elapsed += dt;
+  if (state.elapsed >= SEGMENT) record(state.onTarget / state.elapsed);
+}
+
 function shoot() {
   if (angleTo(state.target) > state.target.radius) {
     state.misses++;
     return;
   }
-  if (state.index >= WARMUP) {
-    const seconds = (performance.now() - state.since) / 1000;
-    // Fitts' law throughput, penalised for missed shots.
-    const difficulty = Math.log2(state.distance / (2 * state.target.radius) + 1);
-    const score = difficulty / Math.min(seconds, 3) / (1 + 1.5 * state.misses);
+  const seconds = (performance.now() - state.since) / 1000;
+  // Fitts' law throughput, penalised for missed shots.
+  const difficulty = Math.log2(state.distance / (2 * state.target.radius) + 1);
+  record(difficulty / Math.min(seconds, 3) / (1 + 1.5 * state.misses));
+}
+
+function record(score) {
+  if (state.index >= MODES[state.mode].warmup) {
     if (state.control) state.controlScores[state.control].push(score);
     else state.samples.push({ round: state.round, sens: state.sens, score });
   }
@@ -179,7 +220,8 @@ function finish() {
   const [lo, hi] = interval(state.samples);
   const dpi = state.dpi;
   const reliable = hi / lo <= MAX_SPREAD;
-  $('title').textContent = reliable ? 'Sensin' : 'Güvenilir sonuç çıkmadı';
+  const name = state.mode === 'tracking' ? 'Tracking' : 'Flick';
+  $('title').textContent = `${name}: ${reliable ? 'sensin' : 'güvenilir sonuç çıkmadı'}`;
   $('best').textContent = reliable ? best.toFixed(6) : '';
   $('details').innerHTML = reliable
     ? `Valorant'a yaz: <b>${best.toFixed(3)}</b><br>` +
@@ -195,8 +237,14 @@ function finish() {
   show('result');
 }
 
-function draw() {
+let lastFrame = 0;
+
+function draw(now = 0) {
   requestAnimationFrame(draw);
+  // Capped so a stalled or backgrounded tab does not teleport the target.
+  const dt = Math.min((now - lastFrame) / 1000, 0.05);
+  lastFrame = now;
+  if (state && !state.done && state.mode === 'tracking' && document.pointerLockElement) track(dt);
   const w = canvas.width, h = canvas.height;
   ctx.clearRect(0, 0, w, h);
   if (!state || state.done) return;
@@ -215,7 +263,7 @@ function draw() {
 
   const [tx, ty, tz] = project(toCamera(state.target.yaw, state.target.pitch));
   if (tz > 0.1) {
-    ctx.fillStyle = state.index < WARMUP ? '#ffd447' : '#ff4655';
+    ctx.fillStyle = state.index < MODES[state.mode].warmup ? '#ffd447' : '#ff4655';
     ctx.beginPath();
     ctx.arc(tx, ty, focal * Math.tan(state.target.radius * RAD) / tz, 0, 2 * Math.PI);
     ctx.fill();
@@ -231,10 +279,10 @@ function draw() {
   const stage = state.control
     ? `Kontrol (${state.control === 'start' ? 'başlangıç' : 'bitiş'})`
     : `Tur ${state.round + 1}/${state.rounds} · Blok ${state.block + 1}/${state.queue.length}`;
-  ctx.fillText(`${stage} · Hedef ${state.index + 1}/${state.targets.length}`, w / 2, 30);
+  ctx.fillText(`${stage} · ${state.mode === 'tracking' ? 'Bölüm' : 'Hedef'} ${state.index + 1}/${state.targets.length}`, w / 2, 30);
 }
 
-$('begin').onclick = async () => {
+async function begin(mode) {
   const sens = Number($('sens').value), dpi = Number($('dpi').value);
   if (!(sens > 0 && dpi > 0)) {
     $('error').textContent = 'Sens ve DPI sıfırdan büyük olmalı.';
@@ -242,11 +290,14 @@ $('begin').onclick = async () => {
   }
   if (!await lock()) return;
   state = {
-    center: sens, own: sens, dpi, round: 0, rounds: ROUNDS, samples: [], yaw: 0, pitch: 0,
-    controlTargets: makeTargets(SCORED), controlScores: {},
+    mode, center: sens, own: sens, dpi, round: 0, rounds: ROUNDS, samples: [], yaw: 0, pitch: 0,
+    controlScores: {},
   };
+  state.controlTargets = makeTargets(MODES[mode].scored);
   startControl('start');
-};
+}
+$('begin').onclick = () => begin('flick');
+$('beginTracking').onclick = () => begin('tracking');
 $('resume').onclick = lock;
 $('more').onclick = async () => {
   if (!await lock()) return;

@@ -242,6 +242,8 @@ function finishPractice() {
 }
 
 function shoot() {
+  // Tracking has no clicking; a click would be scored as a flick shot and corrupt the data.
+  if (state.mode === 'tracking') return;
   if (state.mode === 'practice') {
     state.shots++;
     if (angleTo(state.target) <= state.target.radius) {

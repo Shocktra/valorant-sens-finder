@@ -26,11 +26,13 @@
     <h1>Sens Finder</h1>
     <p>Her blokta gizli bir sens denenir; 5 tur sonunda en iyi performans verdiğin değer hesaplanır. Başta ve sonda birer blok kendi sensinle oynarsın.</p>
     <p><b>Flick:</b> hedefleri olabildiğince hızlı vur, ıskalamak puanını ciddi düşürür. Yaklaşık 14 dakika.<br>
-    <b>Tracking:</b> tıklama yok, nişangâhı hareket eden hedefin üstünde tut. Yaklaşık 12 dakika.</p>
+    <b>Tracking:</b> tıklama yok, nişangâhı hareket eden hedefin üstünde tut. Yaklaşık 12 dakika.<br>
+    <b>Aim antrenmanı:</b> sağa sola kaçıp duran düşmanları kafadan vur. Sens hesaplamaz. 1 dakika.</p>
     <label>Şu anki Valorant sensin <input id="sens" type="number" step="any" min="0.01" value="0.4"></label>
     <label>Mouse DPI <input id="dpi" type="number" step="50" min="100" value="800"></label>
     <button id="begin">Flick testi</button>
     <button id="beginTracking">Tracking testi</button>
+    <button id="beginPractice">Aim antrenmanı</button>
     <p class="muted">Chrome veya Edge kullan. Esc ile duraklatırsın. Sarı hedefler ısınmadır, puana sayılmaz.</p>
   </div>
 
@@ -62,6 +64,9 @@ const MIN_DISTANCE = 7, MAX_DISTANCE = 25;
 const MODES = { flick: { warmup: 15, scored: 16 }, tracking: { warmup: 3, scored: 10 } };
 const TRACK_WIDTHS = [2, 3, 4];
 const SEGMENT = 2;           // seconds of tracking between direction changes
+const PRACTICE_SECONDS = 60;
+const HEAD_RADIUS = 0.18;    // metres, slightly generous
+const RUN_SPEED = 5.4;       // metres per second, Valorant running with a rifle
 const MAX_SPREAD = 1.2;      // widest hi/lo interval ratio still worth reporting as a result
 const ROUNDS = 5;
 const RAD = Math.PI / 180;
@@ -188,7 +193,62 @@ function track(dt) {
   if (state.elapsed >= SEGMENT) record(state.onTarget / state.elapsed);
 }
 
+// The enemy's distance sets both how big it looks and how fast it crosses the screen.
+function spawnEnemy() {
+  const metres = 6 + Math.random() * 14;
+  const offset = (5 + Math.random() * 20) * (Math.random() < 0.5 ? -1 : 1);
+  state.target = {
+    yaw: clamp(state.yaw + offset, 45),
+    pitch: (Math.random() - 0.5) * 3,
+    radius: Math.atan(HEAD_RADIUS / metres) / RAD,
+    speed: RUN_SPEED / metres / RAD,
+    vx: 0,
+    switchIn: 0,
+  };
+  state.age = 0;
+}
+
+// Strafe, sometimes stop dead (like a counter-strafe before shooting), strafe again.
+function practice(dt) {
+  const t = state.target;
+  t.switchIn -= dt;
+  if (t.switchIn <= 0) {
+    const stop = t.vx !== 0 && Math.random() < 0.5;
+    t.vx = stop ? 0 : (Math.random() < 0.5 ? -t.speed : t.speed);
+    t.switchIn = stop ? 0.2 + Math.random() * 0.4 : 0.3 + Math.random() * 0.6;
+  }
+  t.yaw += t.vx * dt;
+  if (Math.abs(t.yaw) > 45) { t.yaw = clamp(t.yaw, 45); t.vx = -t.vx; }
+  state.age += dt;
+  state.time += dt;
+  if (state.time >= PRACTICE_SECONDS) finishPractice();
+}
+
+function finishPractice() {
+  state.done = true;
+  document.exitPointerLock();
+  const { hits, shots, killTimes } = state;
+  const average = killTimes.reduce((sum, v) => sum + v, 0) / hits;
+  $('title').textContent = 'Antrenman bitti';
+  $('best').textContent = `${hits} vuruş`;
+  $('details').textContent = hits
+    ? `İsabet %${Math.round(hits / shots * 100)} · ortalama vuruş süresi ${average.toFixed(2)} sn`
+    : 'Hiç vuruş yok.';
+  $('control').textContent = '';
+  $('more').textContent = 'Tekrar oyna';
+  show('result');
+}
+
 function shoot() {
+  if (state.mode === 'practice') {
+    state.shots++;
+    if (angleTo(state.target) <= state.target.radius) {
+      state.hits++;
+      state.killTimes.push(state.age);
+      spawnEnemy();
+    }
+    return;
+  }
   if (angleTo(state.target) > state.target.radius) {
     state.misses++;
     return;
@@ -234,6 +294,7 @@ function finish() {
   $('control').textContent =
     `Kontrol (kendi sensin ${state.own}): sondaki performansın başa göre %${Math.abs(change)} ${change < 0 ? 'düşük' : 'yüksek'}.` +
     (Math.abs(change) > 15 ? ' Fark büyük (ısınma ya da yorgunluk), sonuca temkinli yaklaş.' : '');
+  $('more').textContent = '1 tur daha (daha hassas)';
   show('result');
 }
 
@@ -244,7 +305,10 @@ function draw(now = 0) {
   // Capped so a stalled or backgrounded tab does not teleport the target.
   const dt = Math.min((now - lastFrame) / 1000, 0.05);
   lastFrame = now;
-  if (state && !state.done && state.mode === 'tracking' && document.pointerLockElement) track(dt);
+  if (state && !state.done && document.pointerLockElement) {
+    if (state.mode === 'tracking') track(dt);
+    if (state.mode === 'practice') practice(dt);
+  }
   const w = canvas.width, h = canvas.height;
   ctx.clearRect(0, 0, w, h);
   if (!state || state.done) return;
@@ -263,9 +327,16 @@ function draw(now = 0) {
 
   const [tx, ty, tz] = project(toCamera(state.target.yaw, state.target.pitch));
   if (tz > 0.1) {
-    ctx.fillStyle = state.index < MODES[state.mode].warmup ? '#ffd447' : '#ff4655';
+    const size = focal * Math.tan(state.target.radius * RAD) / tz;
+    const isEnemy = state.mode === 'practice';
+    if (isEnemy) {
+      // Body is only there for scale and movement cues; just the head counts.
+      ctx.fillStyle = '#5c2b33';
+      ctx.fillRect(tx - 1.6 * size, ty + 1.2 * size, 3.2 * size, 8 * size);
+    }
+    ctx.fillStyle = !isEnemy && state.index < MODES[state.mode].warmup ? '#ffd447' : '#ff4655';
     ctx.beginPath();
-    ctx.arc(tx, ty, focal * Math.tan(state.target.radius * RAD) / tz, 0, 2 * Math.PI);
+    ctx.arc(tx, ty, size, 0, 2 * Math.PI);
     ctx.fill();
   }
 
@@ -276,6 +347,10 @@ function draw(now = 0) {
   ctx.fillStyle = '#ece8e1';
   ctx.font = '16px system-ui';
   ctx.textAlign = 'center';
+  if (state.mode === 'practice') {
+    ctx.fillText(`${Math.ceil(PRACTICE_SECONDS - state.time)} sn · ${state.hits} vuruş / ${state.shots} atış`, w / 2, 30);
+    return;
+  }
   const stage = state.control
     ? `Kontrol (${state.control === 'start' ? 'başlangıç' : 'bitiş'})`
     : `Tur ${state.round + 1}/${state.rounds} · Blok ${state.block + 1}/${state.queue.length}`;
@@ -289,6 +364,11 @@ async function begin(mode) {
     return;
   }
   if (!await lock()) return;
+  if (mode === 'practice') {
+    state = { mode, sens, yaw: 0, pitch: 0, time: 0, hits: 0, shots: 0, killTimes: [] };
+    spawnEnemy();
+    return;
+  }
   state = {
     mode, center: sens, own: sens, dpi, round: 0, rounds: ROUNDS, samples: [], yaw: 0, pitch: 0,
     controlScores: {},
@@ -298,8 +378,10 @@ async function begin(mode) {
 }
 $('begin').onclick = () => begin('flick');
 $('beginTracking').onclick = () => begin('tracking');
+$('beginPractice').onclick = () => begin('practice');
 $('resume').onclick = lock;
 $('more').onclick = async () => {
+  if (state.mode === 'practice') return begin('practice');
   if (!await lock()) return;
   state.rounds++;
   state.done = false;

@@ -10,6 +10,10 @@ Tarayıcıda çalışan, en iyi Valorant hassasiyetini bulan bir aim trainer. Ku
    - Flick: hedefleri olabildiğince hızlı vur (yaklaşık 14 dakika).
    - Tracking: tıklamadan nişangâhı hareketli hedefin üstünde tut (yaklaşık 12 dakika). Puan, hedefin üstünde geçirdiğin sürenin oranıdır.
 
+## Aim antrenmanı
+
+Sens hesaplamaz, girdiğin sensle 60 saniyelik pratiktir. Düşmanlar sağa sola koşar, aniden durur ve farklı mesafelerde (6-20 m) çıktığı için boyutları değişir. Sadece kafa vuruşu sayılır. Sonunda vuruş sayısı, isabet ve ortalama vuruş süresi gösterilir.
+
 ## Nasıl hesaplıyor?
 
 - Her turda mevcut tahminin etrafındaki 5 farklı sens, hangisi olduğu gösterilmeden, rastgele sırayla denenir.

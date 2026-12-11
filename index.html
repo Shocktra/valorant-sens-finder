@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Valorant Sens Finder</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #0f1923; color: #ece8e1; font: 16px/1.5 system-ui, sans-serif; }
+  canvas { display: block; }
+  #panel { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #0f1923ee; }
+  #panel[hidden] { display: none; }
+  .box { width: 440px; }
+  h1 { margin: 0 0 12px; color: #ff4655; }
+  label { display: flex; justify-content: space-between; margin: 8px 0; }
+  input { width: 140px; padding: 4px 8px; background: #1f2b36; color: inherit; border: 1px solid #3a4854; }
+  button { margin: 12px 8px 0 0; padding: 10px 20px; background: #ff4655; color: #fff; border: 0; cursor: pointer; font-size: 16px; }
+  .big { font-size: 48px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .muted { color: #8b978f; font-size: 14px; }
+  #error { position: fixed; bottom: 16px; width: 100%; text-align: center; color: #ffb347; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="panel">
+  <div class="box" id="start">
+    <h1>Sens Finder</h1>
+    <p>Hedefleri olabildiğince hızlı vur. Her blokta gizli bir sens denenir; 5 tur sonunda en iyi performans verdiğin değer hesaplanır. Yaklaşık 6-7 dakika.</p>
+    <label>Şu anki Valorant sensin <input id="sens" type="number" step="any" min="0.01" value="0.4"></label>
+    <label>Mouse DPI <input id="dpi" type="number" step="50" min="100" value="800"></label>
+    <button id="begin">Başla</button>
+    <p class="muted">Chrome veya Edge kullan. Esc ile duraklatırsın. Sarı hedefler ısınmadır, puana sayılmaz.</p>
+  </div>
+
+  <div class="box" id="paused" hidden>
+    <h1>Duraklatıldı</h1>
+    <button id="resume">Devam et</button>
+  </div>
+
+  <div class="box" id="result" hidden>
+    <h1>Sensin</h1>
+    <div class="big" id="best"></div>
+    <p id="details"></p>
+    <button id="more">1 tur daha (daha hassas)</button>
+    <button id="restart">Baştan başla</button>
+  </div>
+</div>
+<p id="error"></p>
+
+<script src="solver.js"></script>
+<script>
+const YAW = 0.07;            // Valorant: degrees per mouse count at sens 1
+const HFOV = 103;            // Valorant horizontal FOV on 16:9
+const RADIUS = 1.1;          // target radius in degrees
+const WARMUP = 3, SCORED = 12;
+const ROUNDS = 5;
+const RAD = Math.PI / 180;
+
+const $ = id => document.getElementById(id);
+const canvas = $('game');
+const ctx = canvas.getContext('2d');
+
+let state = null;
+
+function show(id) {
+  $('panel').hidden = !id;
+  for (const name of ['start', 'paused', 'result']) $(name).hidden = name !== id;
+}
+
+function shuffle(list) {
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
+
+async function lock() {
+  $('error').textContent = '';
+  try {
+    // unadjustedMovement bypasses Windows mouse acceleration, matching Valorant's raw input.
+    const request = canvas.requestPointerLock({ unadjustedMovement: true });
+    if (!request) throw new Error('unsupported');
+    await request;
+    return true;
+  } catch (e) {
+    $('error').textContent = 'Ham mouse girişi açılamadı. Chrome veya Edge ile birkaç saniye sonra tekrar dene.';
+    return false;
+  }
+}
+
+function startRound() {
+  state.queue = shuffle(candidates(state.center, state.round));
+  // Same flick distances for every sens in the round, so blocks are comparable.
+  state.flicks = Array.from({ length: SCORED }, (_, i) =>
+    i % 2 ? 4 + Math.random() * 6 : 14 + Math.random() * 22);
+  state.block = 0;
+  startBlock();
+}
+
+function startBlock() {
+  state.sens = state.queue[state.block];
+  const warmup = Array.from({ length: WARMUP }, () => 8 + Math.random() * 20);
+  state.targets = warmup.concat(shuffle([...state.flicks]));
+  state.index = 0;
+  spawn();
+}
+
+function spawn() {
+  const dist = state.targets[state.index];
+  const angle = (Math.random() - 0.5) * 70 * RAD + (Math.random() < 0.5 ? 0 : Math.PI);
+  let dx = dist * Math.cos(angle), dy = dist * Math.sin(angle);
+  // Mirror the offset when it would leave the play area.
+  if (Math.abs(state.yaw + dx) > 45) dx = -dx;
+  if (Math.abs(state.pitch + dy) > 15) dy = -dy;
+  state.target = { yaw: state.yaw + dx, pitch: state.pitch + dy };
+  state.distance = angleTo(state.target);
+  state.misses = 0;
+  state.since = performance.now();
+}
+
+// World direction -> camera space (x right, y up, z forward).
+function toCamera(yaw, pitch) {
+  const y = (yaw - state.yaw) * RAD, p = pitch * RAD, c = state.pitch * RAD;
+  const x = Math.cos(p) * Math.sin(y), up = Math.sin(p), z = Math.cos(p) * Math.cos(y);
+  return [x, up * Math.cos(c) - z * Math.sin(c), up * Math.sin(c) + z * Math.cos(c)];
+}
+
+function angleTo(target) {
+  return Math.acos(Math.min(1, toCamera(target.yaw, target.pitch)[2])) / RAD;
+}
+
+function shoot() {
+  if (angleTo(state.target) > RADIUS) {
+    state.misses++;
+    return;
+  }
+  if (state.index >= WARMUP) {
+    const seconds = (performance.now() - state.since) / 1000;
+    // Fitts' law throughput, penalised for missed shots.
+    const difficulty = Math.log2(state.distance / (2 * RADIUS) + 1);
+    state.samples.push({
+      round: state.round,
+      sens: state.sens,
+      score: difficulty / Math.min(seconds, 3) / (1 + 0.5 * state.misses),
+    });
+  }
+  if (++state.index < state.targets.length) return spawn();
+  if (++state.block < state.queue.length) return startBlock();
+  state.center = fitPeak(state.samples);
+  if (++state.round < state.rounds) return startRound();
+  finish();
+}
+
+function finish() {
+  state.done = true;
+  document.exitPointerLock();
+  const best = state.center;
+  const [lo, hi] = interval(state.samples);
+  const dpi = state.dpi;
+  $('best').textContent = best.toFixed(6);
+  $('details').innerHTML =
+    `Valorant'a yaz: <b>${best.toFixed(3)}</b><br>` +
+    `${(360 / (YAW * best * dpi) * 2.54).toFixed(2)} cm/360 · eDPI ${(best * dpi).toFixed(1)}<br>` +
+    `<span class="muted">%80 güven aralığı: ${lo.toFixed(3)} – ${hi.toFixed(3)}. ` +
+    `Aralık genişse bir tur daha oyna.</span>`;
+  show('result');
+}
+
+function draw() {
+  requestAnimationFrame(draw);
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  if (!state || state.done) return;
+
+  // Valorant keeps this FOV for 16:9; scaling by height keeps it on other window shapes.
+  const focal = (h * 16 / 9 / 2) / Math.tan(HFOV / 2 * RAD);
+  const project = ([x, y, z]) => [w / 2 + focal * x / z, h / 2 - focal * y / z, z];
+
+  ctx.fillStyle = '#3a4854';
+  for (let yaw = -90; yaw <= 90; yaw += 7.5) {
+    for (let pitch = -30; pitch <= 30; pitch += 7.5) {
+      const [x, y, z] = project(toCamera(yaw, pitch));
+      if (z > 0.1) ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+    }
+  }
+
+  const [tx, ty, tz] = project(toCamera(state.target.yaw, state.target.pitch));
+  if (tz > 0.1) {
+    ctx.fillStyle = state.index < WARMUP ? '#ffd447' : '#ff4655';
+    ctx.beginPath();
+    ctx.arc(tx, ty, focal * Math.tan(RADIUS * RAD) / tz, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = '#00ff9c';
+  ctx.fillRect(w / 2 - 5, h / 2 - 1, 10, 2);
+  ctx.fillRect(w / 2 - 1, h / 2 - 5, 2, 10);
+
+  ctx.fillStyle = '#ece8e1';
+  ctx.font = '16px system-ui';
+  ctx.textAlign = 'center';
+  ctx.fillText(`Tur ${state.round + 1}/${state.rounds} · Blok ${state.block + 1}/${state.queue.length} · Hedef ${state.index + 1}/${state.targets.length}`, w / 2, 30);
+}
+
+$('begin').onclick = async () => {
+  const sens = Number($('sens').value), dpi = Number($('dpi').value);
+  if (!(sens > 0 && dpi > 0)) {
+    $('error').textContent = 'Sens ve DPI sıfırdan büyük olmalı.';
+    return;
+  }
+  if (!await lock()) return;
+  state = { center: sens, dpi, round: 0, rounds: ROUNDS, samples: [], yaw: 0, pitch: 0 };
+  startRound();
+};
+$('resume').onclick = lock;
+$('more').onclick = async () => {
+  if (!await lock()) return;
+  state.rounds++;
+  state.done = false;
+  startRound();
+};
+$('restart').onclick = () => { state = null; show('start'); };
+
+document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement) {
+    show(null);
+    if (state && state.target) state.since = performance.now();
+  } else if (state && !state.done) {
+    show('paused');
+  }
+});
+document.addEventListener('mousemove', e => {
+  if (!document.pointerLockElement || !state || state.done) return;
+  state.yaw += e.movementX * state.sens * YAW;
+  state.pitch = Math.max(-89, Math.min(89, state.pitch - e.movementY * state.sens * YAW));
+});
+document.addEventListener('mousedown', e => {
+  if (e.button === 0 && document.pointerLockElement && state && !state.done) shoot();
+});
+
+function resize() {
+  canvas.width = innerWidth;
+  canvas.height = innerHeight;
+}
+addEventListener('resize', resize);
+resize();
+draw();
+</script>
+</body>
+</html>

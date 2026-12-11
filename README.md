@@ -16,13 +16,13 @@ Tarayıcıda çalışan, en iyi Valorant hassasiyetini bulan bir aim trainer. Ku
 - Testin başında ve sonunda kendi sensinle birer kontrol bloğu oynanır; aradaki fark ısınma ya da yorgunluğu gösterir.
 - Her atış Fitts yasasına göre puanlanır (hedefin zorluğu / vurma süresi), ıskalar puanı ciddi düşürür.
 - Puanlara `ln(sens)` üzerinden bir parabol oturtulur; tepe noktası senin sensindir. Her turda arama aralığı daralır.
-- Güven aralığı bootstrap ile hesaplanır. Aralık çok genişse sayı yerine "güvenilir sonuç çıkmadı" yazar.
+- Güven aralığı, atışlar değil bloklar yeniden örneklenerek (bootstrap) hesaplanır. Aralık çok genişse sayı yerine "güvenilir sonuç çıkmadı" yazar.
 
 Mouse hareketi ham okunur (Windows ivmesi devre dışı), dönüş Valorant ile aynıdır: `sens × 0.07°` / count, yatay FOV 103°.
 
 ## Hassasiyet hakkında
 
-Sonuç 6 haneli gösterilir ama insan performansı o kadar tutarlı değildir; güven aralığına bak. Valorant oyun içinde 3 ondalık hane kabul eder. Simüle edilen oyuncularda tipik hata %1-4 civarındadır; gerçek oyuncuda daha yüksek olabilir.
+Sonuç 6 haneli gösterilir ama insan performansı o kadar tutarlı değildir; güven aralığına bak. Valorant oyun içinde 3 ondalık hane kabul eder. Simüle edilen oyuncularda tipik hata %2-6 civarındadır; gerçek oyuncuda daha yüksek olabilir. Sensler arasındaki fark küçükse çoğu zaman "güvenilir sonuç çıkmadı" görürsün.
 
 ## Test
 

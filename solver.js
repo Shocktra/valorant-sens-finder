@@ -31,20 +31,23 @@ function fitPeak(samples) {
   return Math.exp(a * hi * hi + b * hi > a * lo * lo + b * lo ? hi : lo);
 }
 
-// 80% bootstrap interval, resampling within each (round, sens) block.
+// 80% bootstrap interval. Whole blocks are resampled within each round: shots in a block
+// share the same focus and luck, so treating them as independent makes the interval far too narrow.
 function interval(samples, iterations = 300, random = Math.random) {
-  const blocks = new Map();
+  const rounds = new Map();
   for (const s of samples) {
-    const key = s.round + ':' + s.sens;
-    if (!blocks.has(key)) blocks.set(key, []);
-    blocks.get(key).push(s);
+    if (!rounds.has(s.round)) rounds.set(s.round, new Map());
+    const blocks = rounds.get(s.round);
+    if (!blocks.has(s.sens)) blocks.set(s.sens, []);
+    blocks.get(s.sens).push(s);
   }
   const peaks = [];
   for (let i = 0; i < iterations; i++) {
     const resampled = [];
-    for (const block of blocks.values()) {
-      for (let j = 0; j < block.length; j++) {
-        resampled.push(block[Math.floor(random() * block.length)]);
+    for (const map of rounds.values()) {
+      const blocks = [...map.values()];
+      for (let j = 0; j < blocks.length; j++) {
+        resampled.push(...blocks[Math.floor(random() * blocks.length)]);
       }
     }
     peaks.push(fitPeak(resampled));

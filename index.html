@@ -29,13 +29,23 @@
     <p>Her blokta gizli bir sens denenir; 5 tur sonunda en iyi performans verdiğin değer hesaplanır. Başta ve sonda birer blok kendi sensinle oynarsın.</p>
     <p><b>Flick:</b> hedefleri olabildiğince hızlı vur, ıskalamak puanını ciddi düşürür. Yaklaşık 14 dakika.<br>
     <b>Tracking:</b> tıklama yok, nişangâhı hareket eden hedefin üstünde tut. Yaklaşık 12 dakika.<br>
+    <b>PSA:</b> iki sensi A/B diye dener, hissine göre seçersin; 6 turda aralık yarıya iner. Yaklaşık 8 dakika.<br>
     <b>Aim antrenmanı:</b> sağa sola kaçıp duran düşmanları kafadan vur. Sens hesaplamaz. 1 dakika.</p>
     <label>Şu anki Valorant sensin <input id="sens" type="number" step="any" min="0.01" value="0.4"></label>
     <label>Mouse DPI <input id="dpi" type="number" step="50" min="100" value="800"></label>
     <button id="begin">Flick testi</button>
     <button id="beginTracking">Tracking testi</button>
+    <button id="beginPsa">PSA (A/B)</button>
     <button id="beginPractice">Aim antrenmanı</button>
     <p class="muted">Chrome veya Edge kullan. Esc ile duraklatırsın. Sarı hedefler ısınmadır, puana sayılmaz.</p>
+  </div>
+
+  <div class="box" id="choose" hidden>
+    <h1>Hangisi daha rahat?</h1>
+    <p id="chooseInfo"></p>
+    <p>Takip ederken ve arkana dönerken hangi deneme daha rahat hissettirdi? Hislerine göre seç.</p>
+    <button id="pickA">A</button>
+    <button id="pickB">B</button>
   </div>
 
   <div class="box" id="paused" hidden>
@@ -68,6 +78,8 @@ const MODES = { flick: { warmup: 15, scored: 16 }, tracking: { warmup: 3, scored
 const TRACK_WIDTHS = [2, 3, 4];
 const SEGMENT = 2;           // seconds of tracking between direction changes
 const PRACTICE_SECONDS = 60;
+// PSA: binary search between 50% and 150% of the own sens; each candidate is a strafe drill plus 180-degree turns.
+const PSA_ITERATIONS = 6, PSA_STRAFE = 25, WIDE_COUNT = 4;
 const HEAD_RADIUS = 0.18;    // metres, slightly generous
 const RUN_SPEED = 5.4;       // metres per second, Valorant running with a rifle
 const MAX_SPREAD = 1.2;      // widest hi/lo interval ratio still worth reporting as a result
@@ -84,7 +96,7 @@ let state = null;
 
 function show(id) {
   $('panel').hidden = !id;
-  for (const name of ['start', 'paused', 'result']) $(name).hidden = name !== id;
+  for (const name of ['start', 'choose', 'paused', 'result']) $(name).hidden = name !== id;
 }
 
 const clamp = (v, limit) => Math.max(-limit, Math.min(limit, v));
@@ -214,7 +226,7 @@ function spawnEnemy() {
 }
 
 // Strafe, sometimes stop dead (like a counter-strafe before shooting), strafe again.
-function practice(dt) {
+function moveEnemy(dt) {
   const t = state.target;
   t.switchIn -= dt;
   if (t.switchIn <= 0) {
@@ -224,9 +236,89 @@ function practice(dt) {
   }
   t.yaw += t.vx * dt;
   if (Math.abs(t.yaw) > 45) { t.yaw = clamp(t.yaw, 45); t.vx = -t.vx; }
+}
+
+function practice(dt) {
+  moveEnemy(dt);
   state.age += dt;
   state.time += dt;
   if (state.time >= PRACTICE_SECONDS) finishPractice();
+}
+
+function psaBegin() {
+  state.order = shuffle([state.lo, state.hi]);
+  state.which = 0;
+  state.current = [];
+  psaStartCandidate();
+}
+
+function psaStartCandidate() {
+  state.sens = state.order[state.which];
+  state.yaw = state.pitch = 0;
+  state.psaPhase = 'strafe';
+  state.time = state.hits = state.shots = 0;
+  state.killTimes = [];
+  state.wideTimes = [];
+  spawnEnemy();
+}
+
+function psaTick(dt) {
+  state.age += dt;
+  if (state.psaPhase !== 'strafe') return;
+  moveEnemy(dt);
+  state.time += dt;
+  if (state.time >= PSA_STRAFE) {
+    state.psaPhase = 'wide';
+    state.strafeShots = state.shots;
+    state.wideHits = 0;
+    spawnWide();
+  }
+}
+
+// A static head far behind or beside the player, like checking a flank.
+function spawnWide() {
+  const side = Math.random() < 0.5 ? -1 : 1;
+  state.target = { yaw: state.yaw + side * (90 + Math.random() * 90), pitch: 0, radius: 1.2, vx: 0, speed: 0, switchIn: Infinity };
+  state.age = 0;
+}
+
+function psaCandidateDone() {
+  state.current.push({ sens: state.sens, hits: state.hits, shots: state.strafeShots, wide: mean(state.wideTimes) });
+  if (++state.which < 2) return psaStartCandidate();
+  state.choosing = true;
+  document.exitPointerLock();
+  $('chooseInfo').textContent = `Tur ${state.iteration + 1}/${PSA_ITERATIONS}`;
+  show('choose');
+}
+
+async function psaPick(index) {
+  const chosen = state.current[index].sens;
+  state.history.push({ options: state.current, picked: index });
+  const mid = (state.lo + state.hi) / 2;
+  if (chosen === state.lo) state.hi = mid; else state.lo = mid;
+  state.choosing = false;
+  if (++state.iteration >= PSA_ITERATIONS) return psaFinish();
+  psaBegin();
+  if (!await lock()) show('paused');
+}
+
+function psaFinish() {
+  state.done = true;
+  const best = (state.lo + state.hi) / 2;
+  const change = Math.round((best / state.own - 1) * 100);
+  $('title').textContent = 'PSA: sensin';
+  $('best').textContent = best.toFixed(3);
+  $('details').innerHTML =
+    `Valorant'a yaz: <b>${best.toFixed(3)}</b><br>` +
+    `${(360 / (YAW * best * state.dpi) * 2.54).toFixed(2)} cm/360 · eDPI ${(best * state.dpi).toFixed(1)}`;
+  $('control').textContent =
+    `PSA öznel bir yöntemdir: sonuç ölçülmüş bir performans farkı değil, hislerine dayanıyor. Kendi sensinden (${state.own}) %${Math.abs(change)} ${change < 0 ? 'düşük' : 'yüksek'}.`;
+  $('charts').innerHTML = '<p class="muted">Seçimlerin (✔ seçtiğin):</p>' + state.history.map((h, n) =>
+    `<p class="muted">${n + 1}. ` + h.options.map((o, j) =>
+      `${'AB'[j]}: <b>${o.sens.toFixed(3)}</b> (${o.hits} vuruş, %${Math.round(o.hits / Math.max(1, o.shots) * 100)} isabet, 180° dönüş ${o.wide.toFixed(1)} sn)${j === h.picked ? ' ✔' : ''}`
+    ).join(' · ') + '</p>').join('');
+  $('more').textContent = 'Tekrar yap';
+  show('result');
 }
 
 function finishPractice() {
@@ -248,6 +340,19 @@ function finishPractice() {
 function shoot() {
   // Tracking has no clicking; a click would be scored as a flick shot and corrupt the data.
   if (state.mode === 'tracking') return;
+  if (state.mode === 'psa') {
+    state.shots++;
+    if (angleTo(state.target) > state.target.radius) return;
+    if (state.psaPhase === 'strafe') {
+      state.hits++;
+      state.killTimes.push(state.age);
+      spawnEnemy();
+      return;
+    }
+    state.wideTimes.push(state.age);
+    if (++state.wideHits < WIDE_COUNT) spawnWide(); else psaCandidateDone();
+    return;
+  }
   if (state.mode === 'practice') {
     state.shots++;
     if (angleTo(state.target) <= state.target.radius) {
@@ -388,6 +493,7 @@ function draw(now = 0) {
   if (state && !state.done && document.pointerLockElement) {
     if (state.mode === 'tracking') track(dt);
     if (state.mode === 'practice') practice(dt);
+    if (state.mode === 'psa') psaTick(dt);
   }
   const w = canvas.width, h = canvas.height;
   ctx.clearRect(0, 0, w, h);
@@ -408,7 +514,7 @@ function draw(now = 0) {
   const [tx, ty, tz] = project(toCamera(state.target.yaw, state.target.pitch));
   if (tz > 0.1) {
     const size = focal * Math.tan(state.target.radius * RAD) / tz;
-    const isEnemy = state.mode === 'practice';
+    const isEnemy = state.mode !== 'flick' && state.mode !== 'tracking';
     if (isEnemy) {
       // Body is only there for scale and movement cues; just the head counts.
       ctx.fillStyle = '#5c2b33';
@@ -420,6 +526,20 @@ function draw(now = 0) {
     ctx.fill();
   }
 
+  const onScreen = tz > 0.1 && tx > 0 && tx < w && ty > 0 && ty < h;
+  if (!onScreen && state.mode === 'psa') {
+    // Arrow toward the off-screen target, on the side of the shorter turn.
+    const dir = toCamera(state.target.yaw, state.target.pitch)[0] >= 0 ? 1 : -1;
+    const ax = dir > 0 ? w - 40 : 40;
+    ctx.fillStyle = '#ff4655';
+    ctx.beginPath();
+    ctx.moveTo(ax + dir * 20, h / 2);
+    ctx.lineTo(ax - dir * 12, h / 2 - 18);
+    ctx.lineTo(ax - dir * 12, h / 2 + 18);
+    ctx.closePath();
+    ctx.fill();
+  }
+
   ctx.fillStyle = '#00ff9c';
   ctx.fillRect(w / 2 - 5, h / 2 - 1, 10, 2);
   ctx.fillRect(w / 2 - 1, h / 2 - 5, 2, 10);
@@ -427,6 +547,13 @@ function draw(now = 0) {
   ctx.fillStyle = '#ece8e1';
   ctx.font = '16px system-ui';
   ctx.textAlign = 'center';
+  if (state.mode === 'psa') {
+    const part = state.psaPhase === 'strafe'
+      ? `${Math.ceil(PSA_STRAFE - state.time)} sn · ${state.hits} vuruş`
+      : `Oka doğru dön ve vur ${state.wideHits}/${WIDE_COUNT}`;
+    ctx.fillText(`Tur ${state.iteration + 1}/${PSA_ITERATIONS} · Deneme ${'AB'[state.which]} · ${part}`, w / 2, 30);
+    return;
+  }
   if (state.mode === 'practice') {
     ctx.fillText(`${Math.ceil(PRACTICE_SECONDS - state.time)} sn · ${state.hits} vuruş / ${state.shots} atış`, w / 2, 30);
     return;
@@ -449,6 +576,11 @@ async function begin(mode) {
     spawnEnemy();
     return;
   }
+  if (mode === 'psa') {
+    state = { mode, own: sens, dpi, lo: sens * 0.5, hi: sens * 1.5, iteration: 0, history: [], yaw: 0, pitch: 0 };
+    psaBegin();
+    return;
+  }
   state = {
     mode, center: sens, own: sens, dpi, round: 0, rounds: ROUNDS, samples: [], yaw: 0, pitch: 0,
     controlScores: {},
@@ -459,9 +591,12 @@ async function begin(mode) {
 $('begin').onclick = () => begin('flick');
 $('beginTracking').onclick = () => begin('tracking');
 $('beginPractice').onclick = () => begin('practice');
+$('beginPsa').onclick = () => begin('psa');
+$('pickA').onclick = () => psaPick(0);
+$('pickB').onclick = () => psaPick(1);
 $('resume').onclick = lock;
 $('more').onclick = async () => {
-  if (state.mode === 'practice') return begin('practice');
+  if (state.mode === 'practice' || state.mode === 'psa') return begin(state.mode);
   if (!await lock()) return;
   state.rounds++;
   state.done = false;
@@ -473,7 +608,7 @@ document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement) {
     show(null);
     if (state && state.target) state.since = performance.now();
-  } else if (state && !state.done) {
+  } else if (state && !state.done && !state.choosing) {
     show('paused');
   }
 });

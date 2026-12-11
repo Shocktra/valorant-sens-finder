@@ -14,6 +14,10 @@ Tarayıcıda çalışan, en iyi Valorant hassasiyetini bulan bir aim trainer. Ku
 
 Sens hesaplamaz, girdiğin sensle 60 saniyelik pratiktir. Düşmanlar sağa sola koşar, aniden durur ve farklı mesafelerde (6-20 m) çıktığı için boyutları değişir. Sadece kafa vuruşu sayılır. Sonunda vuruş sayısı, isabet ve ortalama vuruş süresi gösterilir.
 
+## PSA modu
+
+Topluluktaki "Perfect Sensitivity Approximation" yönteminin karşılığı. Sensinin %50 ve %150'si A/B olarak denenir (25 saniye koşan düşman takibi + 4 kez 90°-180° arkaya dönüp vurma), hislerine göre birini seçersin ve aralık yarıya iner. 6 turda biter. Sonuç öznel bir tercihtir, ölçülmüş bir performans farkı değildir; yöntemin bağımsız bir doğrulaması yok.
+
 ## Nasıl hesaplıyor?
 
 - Her turda mevcut tahminin etrafındaki 5 farklı sens, hangisi olduğu gösterilmeden, rastgele sırayla denenir.

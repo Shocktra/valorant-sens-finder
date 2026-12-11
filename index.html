@@ -15,6 +15,8 @@
   button { margin: 12px 8px 0 0; padding: 10px 20px; background: #ff4655; color: #fff; border: 0; cursor: pointer; font-size: 16px; }
   .big { font-size: 48px; font-weight: 700; font-variant-numeric: tabular-nums; }
   .muted { color: #8b978f; font-size: 14px; }
+  svg { display: block; margin: 2px 0 14px; }
+  #panel { overflow: auto; }
   #error { position: fixed; bottom: 16px; width: 100%; text-align: center; color: #ffb347; }
 </style>
 </head>
@@ -46,6 +48,7 @@
     <div class="big" id="best"></div>
     <p id="details"></p>
     <p class="muted" id="control"></p>
+    <div id="charts"></div>
     <button id="more">1 tur daha (daha hassas)</button>
     <button id="restart">Baştan başla</button>
   </div>
@@ -237,6 +240,7 @@ function finishPractice() {
     ? `İsabet %${Math.round(hits / shots * 100)} · ortalama vuruş süresi ${average.toFixed(2)} sn`
     : 'Hiç vuruş yok.';
   $('control').textContent = '';
+  $('charts').innerHTML = '';
   $('more').textContent = 'Tekrar oyna';
   show('result');
 }
@@ -277,6 +281,64 @@ function record(score) {
   startControl('end');
 }
 
+const mean = list => list.reduce((sum, v) => sum + v, 0) / list.length;
+
+// Tracking scores are the share of time on target, so they read directly as accuracy.
+function trackingCharts() {
+  const W = 440, H = 150, TOP = 18, BOTTOM = 24;
+  const text = (x, y, label, anchor = 'middle', fill = '#ece8e1') =>
+    `<text x="${x}" y="${y}" fill="${fill}" font-size="11" text-anchor="${anchor}">${label}</text>`;
+  const plotH = H - TOP - BOTTOM;
+
+  const stages = [{ label: 'Başl.', value: mean(state.controlScores.start), control: true }];
+  for (let r = 0; r < state.rounds; r++) {
+    stages.push({ label: `Tur ${r + 1}`, value: mean(state.samples.filter(s => s.round === r).map(s => s.score)) });
+  }
+  stages.push({ label: 'Bitiş', value: mean(state.controlScores.end), control: true });
+
+  const top = Math.min(1, Math.max(...stages.map(s => s.value)) * 1.2);
+  const slot = W / stages.length;
+  const bars = stages.map((s, i) => {
+    const h = s.value / top * plotH;
+    const x = i * slot + slot * 0.15;
+    return `<rect x="${x}" y="${TOP + plotH - h}" width="${slot * 0.7}" height="${h}" fill="${s.control ? '#8b978f' : '#ff4655'}"/>` +
+      text(x + slot * 0.35, TOP + plotH - h - 4, `%${Math.round(s.value * 100)}`) +
+      text(x + slot * 0.35, H - 8, s.label);
+  }).join('');
+
+  const blocks = new Map();
+  for (const s of state.samples) {
+    const key = s.round + ':' + s.sens;
+    if (!blocks.has(key)) blocks.set(key, { round: s.round, sens: s.sens, scores: [] });
+    blocks.get(key).scores.push(s.score);
+  }
+  const points = [...blocks.values()].map(b => ({ ...b, value: mean(b.scores) }));
+  const logs = points.map(p => Math.log(p.sens)).concat(Math.log(state.own));
+  const lo = Math.min(...logs), hi = Math.max(...logs), span = (hi - lo) || 1;
+  const left = 30, right = W - 10;
+  const xOf = sens => left + (Math.log(sens) - lo) / span * (right - left);
+  // Zoomed to the data: the differences between sens values are small next to 0-100%.
+  const values = points.map(p => p.value);
+  const pTop = Math.min(1, Math.max(...values) + 0.05), pBottom = Math.max(0, Math.min(...values) - 0.05);
+  const yOf = v => TOP + plotH - (v - pBottom) / ((pTop - pBottom) || 1) * plotH;
+  const dots = points.map(p =>
+    `<circle cx="${xOf(p.sens)}" cy="${yOf(p.value)}" r="4" fill="#ff4655" fill-opacity="${0.25 + 0.75 * p.round / Math.max(1, state.rounds - 1)}"/>`).join('');
+  const own = xOf(state.own);
+  const scatter =
+    `<line x1="${own}" x2="${own}" y1="${TOP}" y2="${TOP + plotH}" stroke="#8b978f" stroke-dasharray="4 3"/>` +
+    text(own, TOP - 5, 'senin sensin') +
+    text(left - 4, TOP + 4, `%${Math.round(pTop * 100)}`, 'end', '#8b978f') +
+    text(left - 4, TOP + plotH, `%${Math.round(pBottom * 100)}`, 'end', '#8b978f') +
+    dots +
+    text(left, H - 8, Math.min(...points.map(p => p.sens)).toFixed(2), 'start') +
+    text(right, H - 8, Math.max(...points.map(p => p.sens)).toFixed(2), 'end');
+
+  return '<p class="muted">Aşama başına doğruluk (hedefin üstünde kalma süresi). Gri: kendi sensinle kontrol.</p>' +
+    `<svg viewBox="0 0 ${W} ${H}" width="${W}">${bars}</svg>` +
+    '<p class="muted">Denenen sensler ve doğrulukları. Koyu noktalar son turlar.</p>' +
+    `<svg viewBox="0 0 ${W} ${H}" width="${W}">${scatter}</svg>`;
+}
+
 function finish() {
   state.done = true;
   document.exitPointerLock();
@@ -295,11 +357,11 @@ function finish() {
       `<span class="muted">%80 güven aralığı: ${lo.toFixed(3)} – ${hi.toFixed(3)}</span>`
     : `Sensler arasında net bir fark bulunamadı. Kendi sensinde (<b>${state.own}</b>) kal. ` +
       `İstersen bir tur daha oyna.`;
-  const mean = list => list.reduce((sum, v) => sum + v, 0) / list.length;
   const change = Math.round((mean(state.controlScores.end) / mean(state.controlScores.start) - 1) * 100);
   $('control').textContent =
     `Kontrol (kendi sensin ${state.own}): sondaki performansın başa göre %${Math.abs(change)} ${change < 0 ? 'düşük' : 'yüksek'}.` +
     (Math.abs(change) > 15 ? ' Fark büyük (ısınma ya da yorgunluk), sonuca temkinli yaklaş.' : '');
+  $('charts').innerHTML = state.mode === 'tracking' ? trackingCharts() : '';
   $('more').textContent = '1 tur daha (daha hassas)';
   show('result');
 }

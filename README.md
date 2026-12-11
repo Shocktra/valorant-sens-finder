@@ -8,7 +8,7 @@ Tarayıcıda çalışan, en iyi Valorant hassasiyetini bulan bir aim trainer. Ku
 2. Şu anki sensini ve DPI değerini gir, **Flick testi** veya **Tracking testi**'ne bas.
 3. Tarayıcıyı tam ekran yap (F11).
    - Flick: hedefleri olabildiğince hızlı vur (yaklaşık 14 dakika).
-   - Tracking: tıklamadan nişangâhı hareketli hedefin üstünde tut (yaklaşık 12 dakika). Puan, hedefin üstünde geçirdiğin sürenin oranıdır.
+   - Tracking: tıklamadan nişangâhı hareketli hedefin üstünde tut (yaklaşık 12 dakika). Puan, hedefin üstünde geçirdiğin sürenin oranıdır; sonuç ekranında aşama başına doğruluk ve sens bazlı grafik gösterilir.
 
 ## Aim antrenmanı
 

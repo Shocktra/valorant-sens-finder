@@ -24,7 +24,7 @@
 <div id="panel">
   <div class="box" id="start">
     <h1>Sens Finder</h1>
-    <p>Hedefleri olabildiğince hızlı vur. Her blokta gizli bir sens denenir; 5 tur sonunda en iyi performans verdiğin değer hesaplanır. Yaklaşık 10 dakika. Iskalamak puanını ciddi düşürür.</p>
+    <p>Hedefleri olabildiğince hızlı vur. Her blokta gizli bir sens denenir; 5 tur sonunda en iyi performans verdiğin değer hesaplanır. Başta ve sonda birer blok kendi sensinle oynarsın. Yaklaşık 14 dakika. Iskalamak puanını ciddi düşürür.</p>
     <label>Şu anki Valorant sensin <input id="sens" type="number" step="any" min="0.01" value="0.4"></label>
     <label>Mouse DPI <input id="dpi" type="number" step="50" min="100" value="800"></label>
     <button id="begin">Başla</button>
@@ -40,6 +40,7 @@
     <h1 id="title"></h1>
     <div class="big" id="best"></div>
     <p id="details"></p>
+    <p class="muted" id="control"></p>
     <button id="more">1 tur daha (daha hassas)</button>
     <button id="restart">Baştan başla</button>
   </div>
@@ -50,8 +51,11 @@
 <script>
 const YAW = 0.07;            // Valorant: degrees per mouse count at sens 1
 const HFOV = 103;            // Valorant horizontal FOV on 16:9
-const RADIUS = 0.8;          // target radius in degrees; small enough that too high a sens costs accuracy
-const WARMUP = 6, SCORED = 16;
+// Target diameters and flick distances in degrees, close to Boudaoud et al. (arXiv 2203.12050).
+// Mixed sizes keep the result from being tuned to one particular target.
+const WIDTHS = [1, 1.6, 2.5, 4];
+const MIN_DISTANCE = 7, MAX_DISTANCE = 25;
+const WARMUP = 15, SCORED = 16;
 const MAX_SPREAD = 1.2;      // widest hi/lo interval ratio still worth reporting as a result
 const ROUNDS = 5;
 const RAD = Math.PI / 180;
@@ -89,31 +93,47 @@ async function lock() {
   }
 }
 
+function makeTargets(count) {
+  return shuffle(Array.from({ length: count }, (_, i) => ({
+    distance: MIN_DISTANCE + Math.random() * (MAX_DISTANCE - MIN_DISTANCE),
+    radius: WIDTHS[i % WIDTHS.length] / 2,
+  })));
+}
+
+// A block at the player's own sens; comparing the first and last shows warm-up or fatigue.
+function startControl(name) {
+  state.control = name;
+  state.controlScores[name] = [];
+  state.queue = [state.own];
+  state.block = 0;
+  startBlock();
+}
+
 function startRound() {
+  state.control = null;
   state.queue = shuffle(candidates(state.center, state.round));
-  // Same flick distances for every sens in the round, so blocks are comparable.
-  state.flicks = Array.from({ length: SCORED }, (_, i) =>
-    i % 2 ? 4 + Math.random() * 6 : 14 + Math.random() * 22);
+  // Same targets for every sens in the round, so blocks are comparable.
+  state.flicks = makeTargets(SCORED);
   state.block = 0;
   startBlock();
 }
 
 function startBlock() {
   state.sens = state.queue[state.block];
-  const warmup = Array.from({ length: WARMUP }, () => 8 + Math.random() * 20);
-  state.targets = warmup.concat(shuffle([...state.flicks]));
+  const scored = state.control ? state.controlTargets : state.flicks;
+  state.targets = makeTargets(WARMUP).concat(shuffle([...scored]));
   state.index = 0;
   spawn();
 }
 
 function spawn() {
-  const dist = state.targets[state.index];
+  const { distance, radius } = state.targets[state.index];
   const angle = (Math.random() - 0.5) * 70 * RAD + (Math.random() < 0.5 ? 0 : Math.PI);
-  let dx = dist * Math.cos(angle), dy = dist * Math.sin(angle);
+  let dx = distance * Math.cos(angle), dy = distance * Math.sin(angle);
   // Mirror the offset when it would leave the play area.
   if (Math.abs(state.yaw + dx) > 45) dx = -dx;
   if (Math.abs(state.pitch + dy) > 15) dy = -dy;
-  state.target = { yaw: state.yaw + dx, pitch: state.pitch + dy };
+  state.target = { yaw: state.yaw + dx, pitch: state.pitch + dy, radius };
   state.distance = angleTo(state.target);
   state.misses = 0;
   state.since = performance.now();
@@ -131,25 +151,25 @@ function angleTo(target) {
 }
 
 function shoot() {
-  if (angleTo(state.target) > RADIUS) {
+  if (angleTo(state.target) > state.target.radius) {
     state.misses++;
     return;
   }
   if (state.index >= WARMUP) {
     const seconds = (performance.now() - state.since) / 1000;
     // Fitts' law throughput, penalised for missed shots.
-    const difficulty = Math.log2(state.distance / (2 * RADIUS) + 1);
-    state.samples.push({
-      round: state.round,
-      sens: state.sens,
-      score: difficulty / Math.min(seconds, 3) / (1 + 1.5 * state.misses),
-    });
+    const difficulty = Math.log2(state.distance / (2 * state.target.radius) + 1);
+    const score = difficulty / Math.min(seconds, 3) / (1 + 1.5 * state.misses);
+    if (state.control) state.controlScores[state.control].push(score);
+    else state.samples.push({ round: state.round, sens: state.sens, score });
   }
   if (++state.index < state.targets.length) return spawn();
   if (++state.block < state.queue.length) return startBlock();
+  if (state.control === 'start') return startRound();
+  if (state.control === 'end') return finish();
   state.center = fitPeak(state.samples);
   if (++state.round < state.rounds) return startRound();
-  finish();
+  startControl('end');
 }
 
 function finish() {
@@ -167,6 +187,11 @@ function finish() {
       `<span class="muted">%80 güven aralığı: ${lo.toFixed(3)} – ${hi.toFixed(3)}</span>`
     : `Sensin ${lo.toFixed(3)} – ${hi.toFixed(3)} arasında herhangi bir yer olabilir. ` +
       `Bu sayıyı oyuna yazma, bir tur daha oyna.`;
+  const mean = list => list.reduce((sum, v) => sum + v, 0) / list.length;
+  const change = Math.round((mean(state.controlScores.end) / mean(state.controlScores.start) - 1) * 100);
+  $('control').textContent =
+    `Kontrol (kendi sensin ${state.own}): sondaki performansın başa göre %${Math.abs(change)} ${change < 0 ? 'düşük' : 'yüksek'}.` +
+    (Math.abs(change) > 15 ? ' Fark büyük (ısınma ya da yorgunluk), sonuca temkinli yaklaş.' : '');
   show('result');
 }
 
@@ -192,7 +217,7 @@ function draw() {
   if (tz > 0.1) {
     ctx.fillStyle = state.index < WARMUP ? '#ffd447' : '#ff4655';
     ctx.beginPath();
-    ctx.arc(tx, ty, focal * Math.tan(RADIUS * RAD) / tz, 0, 2 * Math.PI);
+    ctx.arc(tx, ty, focal * Math.tan(state.target.radius * RAD) / tz, 0, 2 * Math.PI);
     ctx.fill();
   }
 
@@ -203,7 +228,10 @@ function draw() {
   ctx.fillStyle = '#ece8e1';
   ctx.font = '16px system-ui';
   ctx.textAlign = 'center';
-  ctx.fillText(`Tur ${state.round + 1}/${state.rounds} · Blok ${state.block + 1}/${state.queue.length} · Hedef ${state.index + 1}/${state.targets.length}`, w / 2, 30);
+  const stage = state.control
+    ? `Kontrol (${state.control === 'start' ? 'başlangıç' : 'bitiş'})`
+    : `Tur ${state.round + 1}/${state.rounds} · Blok ${state.block + 1}/${state.queue.length}`;
+  ctx.fillText(`${stage} · Hedef ${state.index + 1}/${state.targets.length}`, w / 2, 30);
 }
 
 $('begin').onclick = async () => {
@@ -213,8 +241,11 @@ $('begin').onclick = async () => {
     return;
   }
   if (!await lock()) return;
-  state = { center: sens, dpi, round: 0, rounds: ROUNDS, samples: [], yaw: 0, pitch: 0 };
-  startRound();
+  state = {
+    center: sens, own: sens, dpi, round: 0, rounds: ROUNDS, samples: [], yaw: 0, pitch: 0,
+    controlTargets: makeTargets(SCORED), controlScores: {},
+  };
+  startControl('start');
 };
 $('resume').onclick = lock;
 $('more').onclick = async () => {

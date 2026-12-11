@@ -6,11 +6,14 @@ Tarayıcıda çalışan, en iyi Valorant hassasiyetini bulan bir aim trainer. Ku
 
 1. `index.html` dosyasını Chrome veya Edge ile aç.
 2. Şu anki sensini ve DPI değerini gir, **Başla**'ya bas.
-3. Tarayıcıyı tam ekran yap (F11) ve hedefleri olabildiğince hızlı vur (5 tur, yaklaşık 10 dakika).
+3. Tarayıcıyı tam ekran yap (F11) ve hedefleri olabildiğince hızlı vur (5 tur, yaklaşık 14 dakika).
 
 ## Nasıl hesaplıyor?
 
 - Her turda mevcut tahminin etrafındaki 5 farklı sens, hangisi olduğu gösterilmeden, rastgele sırayla denenir.
+- Hedef boyutu (1°–4°) ve flick mesafesi (7°–25°) değişkendir; aralıklar [Boudaoud ve ark.](https://arxiv.org/abs/2203.12050) çalışmasına yakındır.
+- Her blokta ilk 15 atış alışma sayılır ve puana katılmaz.
+- Testin başında ve sonunda kendi sensinle birer kontrol bloğu oynanır; aradaki fark ısınma ya da yorgunluğu gösterir.
 - Her atış Fitts yasasına göre puanlanır (hedefin zorluğu / vurma süresi), ıskalar puanı ciddi düşürür.
 - Puanlara `ln(sens)` üzerinden bir parabol oturtulur; tepe noktası senin sensindir. Her turda arama aralığı daralır.
 - Güven aralığı bootstrap ile hesaplanır. Aralık çok genişse sayı yerine "güvenilir sonuç çıkmadı" yazar.
